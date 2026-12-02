@@ -273,7 +273,7 @@ prebuilt ARM64 bundle は未提供です。`bootstrap` の URL を x86_64 bundle
 
 `py` の代わりに `python` を使ってください。
 
-### Python 3.12 で `setuptools` が無いと言われる
+### Python 3.12 以上で `setuptools` が無いと言われる
 
 ```bash
 python -m pip install --upgrade setuptools wheel cffi
