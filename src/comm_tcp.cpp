@@ -286,7 +286,7 @@ HakoPduErrorType TcpComm::raw_send(const std::vector<std::byte>& data) noexcept 
     std::cout << "DEBUG: TCP Comm raw_send called with " << data.size() << " bytes." << std::endl;
     #endif
     SocketHandle current_client_fd = client_fd_.load();
-    if (!is_valid_socket(current_client_fd)) {
+    if (!is_running_flag_.load() || !is_connected_.load() || !is_valid_socket(current_client_fd)) {
         std::cout << "TCP Comm send failed: not connected." << std::endl;
         return HAKO_PDU_ERR_NOT_RUNNING;
     }
