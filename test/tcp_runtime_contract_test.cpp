@@ -4,6 +4,8 @@
 #include "hakoniwa/pdu/pdu_factory.hpp"
 #include "hakoniwa/pdu/socket_portability.hpp"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -247,6 +249,46 @@ TEST(TcpRuntimeContractTest, BlockingReceiveTimeoutDisconnectsWithTimeoutError)
     EXPECT_EQ(server->close(), HAKO_PDU_ERR_OK);
 }
 
+TEST(TcpRuntimeContractTest, SendRetriesDoNotInterruptClientConnection)
+{
+    const int port = find_available_tcp_port();
+    ASSERT_GT(port, 0);
+    TcpConfigPair configs(port, 0, 0, 1000);
+    const PduResolvedKey key{"RpcService", 0};
+    const std::array<std::byte, 3> payload{std::byte{1}, std::byte{2}, std::byte{3}};
+    std::atomic<int> received{0};
+    auto server = create_pdu_comm(configs.server().string());
+    auto client = create_pdu_comm(configs.client().string());
+    ASSERT_NE(server, nullptr);
+    ASSERT_NE(client, nullptr);
+    ASSERT_EQ(client->open(configs.client().string()), HAKO_PDU_ERR_OK);
+    ASSERT_EQ(client->start(), HAKO_PDU_ERR_OK);
+
+    // No server is listening yet. Retrying a send must leave the connecting socket alone.
+    for (int i = 0; i < 20; ++i) {
+        EXPECT_EQ(client->send(key, payload), HAKO_PDU_ERR_NOT_RUNNING);
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_EQ(server->open(configs.server().string()), HAKO_PDU_ERR_OK);
+    ASSERT_EQ(server->set_on_recv_callback([&](const PduResolvedKey&, std::span<const std::byte> data) {
+        if (data.size() == payload.size() && std::equal(data.begin(), data.end(), payload.begin())) {
+            ++received;
+        }
+    }), HAKO_PDU_ERR_OK);
+    ASSERT_EQ(server->start(), HAKO_PDU_ERR_OK);
+
+    ASSERT_TRUE(wait_until([&] {
+        const auto result = client->send(key, payload);
+        EXPECT_TRUE(result == HAKO_PDU_ERR_NOT_RUNNING || result == HAKO_PDU_ERR_OK);
+        return result == HAKO_PDU_ERR_OK;
+    }, 3s));
+    EXPECT_TRUE(wait_until([&] { return received.load() == 1; }, 3s));
+    EXPECT_EQ(client->stop(), HAKO_PDU_ERR_OK);
+    EXPECT_EQ(server->stop(), HAKO_PDU_ERR_OK);
+    EXPECT_EQ(client->close(), HAKO_PDU_ERR_OK);
+    EXPECT_EQ(server->close(), HAKO_PDU_ERR_OK);
+}
+
 TEST(TcpRuntimeContractTest, MuxConnectedCountTracksDisconnectAndReconnect)
 {
     const int port = find_available_tcp_port();
@@ -284,6 +326,57 @@ TEST(TcpRuntimeContractTest, MuxConnectedCountTracksDisconnectAndReconnect)
         EXPECT_EQ(endpoint->stop(), HAKO_PDU_ERR_OK);
         EXPECT_EQ(endpoint->close(), HAKO_PDU_ERR_OK);
     }
+    EXPECT_EQ(mux.stop(), HAKO_PDU_ERR_OK);
+    EXPECT_EQ(mux.close(), HAKO_PDU_ERR_OK);
+}
+
+TEST(TcpRuntimeContractTest, MuxCanSubscribeBeforeStartingReceive)
+{
+    const int port = find_available_tcp_port();
+    ASSERT_GT(port, 0);
+    TcpMuxConfigBundle configs(port);
+    std::atomic<int> received{0};
+    const PduResolvedKey key{"RpcService", 0};
+    const std::array<std::byte, 3> payload{std::byte{1}, std::byte{2}, std::byte{3}};
+
+    EndpointCommMultiplexer mux("contract-mux", HAKO_PDU_ENDPOINT_DIRECTION_IN);
+    ASSERT_EQ(mux.open(configs.mux_endpoint().string()), HAKO_PDU_ERR_OK);
+    ASSERT_EQ(mux.start(), HAKO_PDU_ERR_OK);
+    auto client = create_pdu_comm(configs.client().string());
+    ASSERT_NE(client, nullptr);
+    ASSERT_EQ(client->open(configs.client().string()), HAKO_PDU_ERR_OK);
+    ASSERT_EQ(client->start(), HAKO_PDU_ERR_OK);
+    ASSERT_TRUE(wait_until([&] {
+        bool running = false;
+        return client->is_running(running) == HAKO_PDU_ERR_OK && running;
+    }, 3s));
+
+    // A request is already on the socket before the application takes the session.
+    ASSERT_EQ(client->send(key, payload), HAKO_PDU_ERR_OK);
+    std::unique_ptr<Endpoint> endpoint;
+    ASSERT_TRUE(wait_until([&] {
+        auto accepted = mux.take_opened_endpoints();
+        if (accepted.empty()) return false;
+        endpoint = std::move(accepted.front());
+        return true;
+    }, 3s));
+    bool running = true;
+    ASSERT_EQ(endpoint->is_running(running), HAKO_PDU_ERR_OK);
+    EXPECT_FALSE(running);
+    endpoint->subscribe_on_recv_callback(key, [&](const PduResolvedKey&, std::span<const std::byte> data) {
+        if (data.size() == payload.size() && std::equal(data.begin(), data.end(), payload.begin())) {
+            ++received;
+        }
+    });
+    ASSERT_EQ(endpoint->start(), HAKO_PDU_ERR_OK);
+    ASSERT_EQ(endpoint->post_start(), HAKO_PDU_ERR_OK);
+    EXPECT_TRUE(wait_until([&] { return received.load() == 1; }, 3s));
+
+    EXPECT_EQ(client->stop(), HAKO_PDU_ERR_OK);
+    EXPECT_EQ(client->close(), HAKO_PDU_ERR_OK);
+    EXPECT_EQ(endpoint->stop(), HAKO_PDU_ERR_OK);
+    EXPECT_EQ(endpoint->close(), HAKO_PDU_ERR_OK);
+    EXPECT_EQ(received.load(), 1);
     EXPECT_EQ(mux.stop(), HAKO_PDU_ERR_OK);
     EXPECT_EQ(mux.close(), HAKO_PDU_ERR_OK);
 }

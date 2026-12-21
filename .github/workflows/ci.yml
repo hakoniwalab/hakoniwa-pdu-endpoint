@@ -86,6 +86,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
+    env:
+      CC: gcc
+      CXX: g++
     steps:
       - name: Install Dependencies
         run: |
@@ -93,10 +96,8 @@ jobs:
           echo "deb [arch=$(dpkg --print-architecture) trusted=yes] https://hakoniwalab.github.io/apt stable main" \
             | sudo tee /etc/apt/sources.list.d/hakoniwa.list
           sudo apt update
-          sudo apt-get install -y g++-12 libgtest-dev cmake libboost-dev
-      - name: Update Compiler Alternatives
-        run: |
-          sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-12 12
+          # Use the distribution compiler that matches the packaged GoogleTest.
+          sudo apt-get install -y build-essential libgtest-dev cmake libboost-dev
       - name: Checkout
         uses: actions/checkout@v4
 

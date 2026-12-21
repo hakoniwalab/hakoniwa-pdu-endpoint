@@ -31,6 +31,10 @@ public:
     // Non-blocking: returns any newly accepted endpoints; empty if none.
     std::vector<std::unique_ptr<Endpoint>> take_endpoints();
 
+    // Non-blocking: opens accepted endpoints without starting their receive threads.
+    // Callers can install definitions/callbacks before calling start() and post_start().
+    std::vector<std::unique_ptr<Endpoint>> take_opened_endpoints();
+
     // connected_count() reports currently active sessions; expected_count()
     // is the configured initial readiness target.
     size_t connected_count() const noexcept;

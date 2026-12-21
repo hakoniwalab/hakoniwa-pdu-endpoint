@@ -108,6 +108,22 @@ HakoPduErrorType EndpointCommMultiplexer::stop() noexcept
 std::vector<std::unique_ptr<Endpoint>> EndpointCommMultiplexer::take_endpoints()
 {
     std::vector<std::unique_ptr<Endpoint>> endpoints;
+    for (auto& endpoint : take_opened_endpoints()) {
+        const auto err = endpoint->start();
+        if (err != HAKO_PDU_ERR_OK) {
+            std::cerr << "EndpointMux failed to start endpoint: " << static_cast<int>(err) << std::endl;
+            (void)endpoint->close();
+            continue;
+        }
+        (void)endpoint->post_start();
+        endpoints.push_back(std::move(endpoint));
+    }
+    return endpoints;
+}
+
+std::vector<std::unique_ptr<Endpoint>> EndpointCommMultiplexer::take_opened_endpoints()
+{
+    std::vector<std::unique_ptr<Endpoint>> endpoints;
     if (!comm_) {
         return endpoints;
     }
@@ -125,15 +141,9 @@ std::vector<std::unique_ptr<Endpoint>> EndpointCommMultiplexer::take_endpoints()
         HakoPduErrorType err = endpoint->open(endpoint_config_path_);
         if (err != HAKO_PDU_ERR_OK) {
             std::cerr << "EndpointMux failed to open endpoint: " << static_cast<int>(err) << std::endl;
-            continue;
-        }
-        err = endpoint->start();
-        if (err != HAKO_PDU_ERR_OK) {
-            std::cerr << "EndpointMux failed to start endpoint: " << static_cast<int>(err) << std::endl;
             (void)endpoint->close();
             continue;
         }
-        (void)endpoint->post_start();
 
         endpoints.push_back(std::move(endpoint));
     }
