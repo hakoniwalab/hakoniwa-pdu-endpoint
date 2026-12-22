@@ -1,0 +1,22 @@
+name: Enable compiler cache
+description: Restore only reusable build inputs on hosted runners.
+runs:
+  using: composite
+  steps:
+    - name: Restore compiler cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
+        restore-keys: |
+          ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+
+    - name: Enable ccache for CMake
+      shell: bash
+      run: |
+        echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+        echo "CCACHE_MAXSIZE=256M" >> "$GITHUB_ENV"
+        echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+        echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+        echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+        CCACHE_DIR="$RUNNER_TEMP/ccache" ccache --zero-stats
