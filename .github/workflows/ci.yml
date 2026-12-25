@@ -97,9 +97,11 @@ jobs:
             | sudo tee /etc/apt/sources.list.d/hakoniwa.list
           sudo apt update
           # Use the distribution compiler that matches the packaged GoogleTest.
-          sudo apt-get install -y build-essential libgtest-dev cmake libboost-dev
+          sudo apt-get install -y build-essential libgtest-dev cmake libboost-dev ccache
       - name: Checkout
         uses: actions/checkout@v4
+
+      - uses: ./.github/actions/compiler-cache
 
       - name: Build and Install hakoniwa-core-pro
         run: |
@@ -121,6 +123,11 @@ jobs:
           LD_LIBRARY_PATH: /usr/local/hakoniwa/lib
         run: ctest --test-dir build --rerun-failed --output-on-failure
 
+      - name: Show compiler cache statistics
+        if: always() && env.CCACHE_DIR != ''
+        shell: bash
+        run: ccache --show-stats
+
   windows-tcp-contract:
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -129,12 +136,28 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Prepare the vcpkg binary cache
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP "vcpkg-cache"
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$cache" >> $env:GITHUB_ENV
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+          "RUNNER_IMAGE_VERSION=$env:ImageVersion" >> $env:GITHUB_ENV
+
+      # vcpkg install still checks package ABIs and builds any missing ports.
+      - name: Restore vcpkg binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-x64-windows-v1-boost-gtest-${{ env.RUNNER_IMAGE_VERSION }}
+          restore-keys: |
+            vcpkg-x64-windows-v1-boost-gtest-
+
       - name: Install vcpkg dependencies
         shell: pwsh
         run: |
-          git clone https://github.com/microsoft/vcpkg.git C:\vcpkg
-          & C:\vcpkg\bootstrap-vcpkg.bat
-          & C:\vcpkg\vcpkg.exe install boost-asio:x64-windows boost-beast:x64-windows gtest:x64-windows
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install boost-asio:x64-windows boost-beast:x64-windows gtest:x64-windows
 
       - name: Configure TCP contract tests
         shell: pwsh
@@ -145,7 +168,7 @@ jobs:
           -DHAKO_PDU_ENDPOINT_BUILD_EXAMPLES=OFF
           -DHAKO_PDU_ENDPOINT_BUILD_TOOLS=OFF
           -DHAKO_PDU_ENDPOINT_BUILD_BENCHMARKS=OFF
-          -DCMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake"
           -DVCPKG_TARGET_TRIPLET=x64-windows
 
       - name: Build TCP contract tests
@@ -170,7 +193,7 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++-12 cmake libboost-dev python3 python3-pip
+          sudo apt-get install -y g++-12 cmake libboost-dev ccache python3 python3-pip
 
       - name: Update Compiler Alternatives
         run: |
@@ -178,6 +201,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v4
+
+      - uses: ./.github/actions/compiler-cache
 
       - name: Install Python Dependencies
         run: python3 -m pip install --upgrade pip setuptools wheel cffi
@@ -201,6 +226,11 @@ jobs:
           python3 python/test/test_c_endpoint_smoke.py
           python3 python/test/test_endpoint_container_smoke.py
 
+      - name: Show compiler cache statistics
+        if: always() && env.CCACHE_DIR != ''
+        shell: bash
+        run: ccache --show-stats
+
   linux-zenoh-shared:
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -209,7 +239,7 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++-12 cmake libboost-dev
+          sudo apt-get install -y g++-12 cmake libboost-dev ccache
 
       - name: Update Compiler Alternatives
         run: |
@@ -217,6 +247,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v4
+
+      - uses: ./.github/actions/compiler-cache
 
       - name: Check Rust toolchain
         run: |
@@ -244,6 +276,11 @@ jobs:
           fi
           readelf -d build-zenoh/src/libhakoniwa_pdu_endpoint.so | grep NEEDED || true
 
+      - name: Show compiler cache statistics
+        if: always() && env.CCACHE_DIR != ''
+        shell: bash
+        run: ccache --show-stats
+
   macos-python:
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -252,10 +289,12 @@ jobs:
       - name: Install Dependencies
         run: |
           brew update
-          brew install cmake boost
+          brew install cmake boost ccache
 
       - name: Checkout
         uses: actions/checkout@v4
+
+      - uses: ./.github/actions/compiler-cache
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -284,6 +323,11 @@ jobs:
           python python/test/test_c_endpoint_smoke.py
           python python/test/test_endpoint_container_smoke.py
 
+      - name: Show compiler cache statistics
+        if: always() && env.CCACHE_DIR != ''
+        shell: bash
+        run: ccache --show-stats
+
   windows-python:
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -301,12 +345,28 @@ jobs:
         shell: pwsh
         run: python -m pip install --upgrade pip setuptools wheel cffi
 
+      - name: Prepare the vcpkg binary cache
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP "vcpkg-cache"
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$cache" >> $env:GITHUB_ENV
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+          "RUNNER_IMAGE_VERSION=$env:ImageVersion" >> $env:GITHUB_ENV
+
+      # vcpkg install still checks package ABIs and builds any missing ports.
+      - name: Restore vcpkg binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-x64-windows-v1-boost-${{ env.RUNNER_IMAGE_VERSION }}
+          restore-keys: |
+            vcpkg-x64-windows-v1-boost-
+
       - name: Install vcpkg and Boost Headers
         shell: pwsh
         run: |
-          git clone https://github.com/microsoft/vcpkg.git C:\vcpkg
-          & C:\vcpkg\bootstrap-vcpkg.bat
-          & C:\vcpkg\vcpkg.exe install boost-asio:x64-windows boost-beast:x64-windows
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install boost-asio:x64-windows boost-beast:x64-windows
 
       - name: Run Windows Python Smoke Tests
         shell: pwsh
@@ -316,6 +376,6 @@ jobs:
           -BuildDirName build-win
           -Configuration Release
           -PythonCommand python
-          -ToolchainFile C:\vcpkg\scripts\buildsystems\vcpkg.cmake
+          -ToolchainFile "$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake"
           -VcpkgTriplet x64-windows
           -Platform x64
