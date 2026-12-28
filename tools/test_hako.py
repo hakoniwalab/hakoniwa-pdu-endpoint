@@ -1,4 +1,5 @@
 import importlib.util
+import shutil
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,16 @@ assert spec and spec.loader
 hako = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = hako
 spec.loader.exec_module(hako)
+
+
+def symlink_or_skip(test: unittest.TestCase, link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError as error:
+        # Windows without the privilege to create symbolic links.
+        if getattr(error, "winerror", None) != 1314:
+            raise
+        test.skipTest("this user may not create symbolic links")
 
 
 class ConfigTests(unittest.TestCase):
@@ -140,6 +151,84 @@ class VcpkgDiscoveryTests(unittest.TestCase):
                 )
 
 
+class ZigTests(unittest.TestCase):
+    """build.toolchain=zig: Windows without Visual Studio and vcpkg."""
+
+    def context(self, root: Path, *, system: str = "windows", with_toolchain: bool = True):
+        core = root / "core"
+        core.mkdir(exist_ok=True)
+        if with_toolchain:
+            toolchain = core / hako.ZIG_TOOLCHAIN
+            toolchain.parent.mkdir(parents=True, exist_ok=True)
+            toolchain.touch()
+        manifest = root / "build.yaml"
+        manifest.write_text(
+            "version: 1\nbuild:\n  toolchain: zig\n  shared: true\n"
+            "bindings:\n  python: false\nfeatures:\n  hakoniwa_core: true\n"
+            f"paths:\n  hakoniwa_core_root: '{core}'\n"
+            f"  vcpkg_root: '{root}'\n  boost_include_dir: '{root / 'boost'}'\n",
+            encoding="utf-8",
+        )
+        with patch.object(hako, "_host_platform", return_value=(system, "x64")):
+            return hako.create_context(manifest, root)
+
+    def test_configures_with_the_toolchain_of_the_installed_core(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            ctx = self.context(root)
+            args = ctx.cmake_args
+            toolchain = (root / "core" / hako.ZIG_TOOLCHAIN).as_posix()
+            self.assertIn(f"-DCMAKE_TOOLCHAIN_FILE={toolchain}", args)
+            self.assertIn(f"-DHAKO_BOOST_INCLUDE_DIR={(root / 'boost').as_posix()}", args)
+            self.assertEqual(args[args.index("-G") + 1], "Ninja")
+            self.assertIsNone(ctx.vcpkg_root)
+            self.assertFalse([arg for arg in args if "vcpkg" in arg.lower()])
+
+    def test_refuses_other_hosts_and_a_core_without_the_toolchain(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            with self.assertRaisesRegex(hako.ConfigError, "for Windows"):
+                self.context(root, system="linux")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with self.assertRaisesRegex(hako.ConfigError, "no Zig toolchain"):
+                self.context(Path(temp_dir), with_toolchain=False)
+
+    def test_rejects_settings_that_zig_cannot_build(self):
+        ready = {
+            "version": 1,
+            "build": {"toolchain": "zig"},
+            "bindings": {"python": False},
+            "features": {"hakoniwa_core": True},
+            "paths": {"boost_include_dir": "boost"},
+        }
+        self.assertEqual(hako.resolve_config(ready)["build"]["toolchain"], "zig")
+        for change, message in (
+            ({"build": {"toolchain": "gcc"}}, "auto or zig"),
+            ({"bindings": {"python": True}}, "bindings.python"),
+            ({"features": {"hakoniwa_core": False}}, "hakoniwa_core"),
+            ({"paths": {}}, "boost_include_dir"),
+        ):
+            with self.subTest(change=change):
+                with self.assertRaisesRegex(hako.ConfigError, message):
+                    hako.resolve_config({**ready, **change})
+
+    def test_core_variants_need_the_import_libraries_of_zig(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            ctx = self.context(root)
+            for child in ("bin", "lib"):
+                (root / child).mkdir()
+            for variant in ("core_callback", "core_polling"):
+                name = f"hakoniwa_pdu_endpoint_{variant}"
+                (root / "bin" / f"{name}.dll").touch()
+                (root / "lib" / f"{name}.lib").touch()
+            with self.assertRaisesRegex(hako.ConfigError, "core_callback.dll.a"):
+                hako._validate_core_variant_artifacts(ctx, root)
+            for variant in ("core_callback", "core_polling"):
+                (root / "lib" / f"libhakoniwa_pdu_endpoint_{variant}.dll.a").touch()
+            hako._validate_core_variant_artifacts(ctx, root)
+
+
 class StateDirTests(unittest.TestCase):
     def make_manifest(self, repo_root: Path) -> Path:
         manifest = repo_root / "hakoniwa-build.yaml"
@@ -185,7 +274,7 @@ class StateDirTests(unittest.TestCase):
             linked_state = root / "linked-state"
             repo_root.mkdir()
             real_state.mkdir()
-            linked_state.symlink_to(real_state, target_is_directory=True)
+            symlink_or_skip(self, linked_state, real_state)
 
             ctx = hako.create_context(
                 self.make_manifest(repo_root), repo_root, linked_state
@@ -291,7 +380,7 @@ class PrepareTests(unittest.TestCase):
             root.mkdir()
             repo.mkdir()
             real_work.mkdir()
-            linked_work.symlink_to(real_work, target_is_directory=True)
+            symlink_or_skip(self, linked_work, real_work)
             self.write_pyproject(repo)
             venv, interpreter, env = self.workspace(
                 root, work_dir=linked_work
@@ -495,6 +584,29 @@ class DoctorTests(unittest.TestCase):
 
         self.assertFalse(result.available)
         self.assertIn("did not compile with C++20", result.detail)
+
+    @unittest.skipUnless(
+        shutil.which("cmake") and shutil.which("c++"), "needs CMake and a C++ compiler"
+    )
+    def test_probe_compiles_the_headers_of_the_given_directory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            boost = Path(temp_dir) / "include" / "boost"
+            boost.mkdir(parents=True)
+            # Real Boost elsewhere on this computer does not define BOOST_GIVEN.
+            (boost / "asio.hpp").write_text("#define BOOST_GIVEN\n", encoding="utf-8")
+            beast = boost / "beast.hpp"
+            beast.write_text("#ifndef BOOST_GIVEN\n#error other Boost\n#endif\n", encoding="utf-8")
+            ctx = self.make_context(zenoh=False, child_env=dict(hako.os.environ))
+            ctx.cfg["paths"] = {"boost_include_dir": str(boost.parent)}
+            probe = (ctx, shutil.which("cmake"), shutil.which("c++"))
+
+            result = hako._cmake_boost_headers_probe(*probe)
+            self.assertTrue(result.available, result.detail)
+
+            beast.write_text("#error broken Beast\n", encoding="utf-8")
+            result = hako._cmake_boost_headers_probe(*probe)
+            self.assertFalse(result.available)
+            self.assertIn("broken Beast", result.detail)
 
     def test_windows_uses_the_common_cmake_probe_without_vcpkg(self):
         ctx = self.make_context(zenoh=False, platform_name="windows")

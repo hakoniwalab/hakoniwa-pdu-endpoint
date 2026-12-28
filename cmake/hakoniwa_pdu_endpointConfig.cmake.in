@@ -6,7 +6,20 @@ endif()
 
 include(CMakeFindDependencyMacro)
 
-find_dependency(Boost 1.70)
+if(NOT HAKO_BOOST_INCLUDE_DIR)
+  find_package(Boost 1.70 CONFIG QUIET)
+endif()
+if(NOT TARGET Boost::headers AND NOT TARGET Boost::boost)
+  # Endpoint also builds with plain Boost headers, without a BoostConfig package.
+  find_path(HAKO_BOOST_INCLUDE_DIR boost/asio.hpp)
+  if(HAKO_BOOST_INCLUDE_DIR)
+    add_library(Boost::headers INTERFACE IMPORTED)
+    set_target_properties(Boost::headers PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${HAKO_BOOST_INCLUDE_DIR}")
+  else()
+    find_dependency(Boost 1.70)
+  endif()
+endif()
 find_package(nlohmann_json 3.11.3 CONFIG QUIET)
 
 if(NOT TARGET nlohmann_json::nlohmann_json)

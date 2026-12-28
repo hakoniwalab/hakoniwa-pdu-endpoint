@@ -67,7 +67,7 @@ tools/hako.py test
 
 OS-specific logic is limited to toolchain and runtime discovery:
 
-- Windows: MSVC/vswhere, optional vcpkg toolchain, DLL search directories
+- Windows: MSVC/vswhere, optional vcpkg toolchain, DLL search directories; or Zig (see `build.toolchain`)
 - macOS: dylib naming/search
 - Linux: shared-object naming/search and native library architecture directories
 
@@ -108,6 +108,7 @@ build:
   dir: build
   shared: auto
   parallel: 0
+  toolchain: auto
 
 bindings:
   python: true
@@ -127,11 +128,44 @@ validation:
 paths:
   hakoniwa_core_root: ""
   vcpkg_root: ""
+  boost_include_dir: ""
 ```
 
 The default path intentionally builds only the native shared library plus the Python
 binding and enables the import smoke. Tests, examples, tools, and benchmarks are explicit
 opt-ins so an unrelated CMake default cannot silently enlarge the user-requested build.
+
+### `build.toolchain`
+
+`auto` uses the host's compiler: Visual Studio on Windows. `zig` builds on Windows with
+[Zig](https://ziglang.org) and Ninja, both on PATH, without Visual Studio and vcpkg:
+
+```yaml
+version: 1
+
+build:
+  shared: true
+  toolchain: zig
+
+bindings:
+  python: false
+
+features:
+  hakoniwa_core: true
+
+paths:
+  hakoniwa_core_root: C:/hakoniwa
+  boost_include_dir: C:/boost_1_90_0
+```
+
+- `hakoniwa_core_root` is a Core built with Zig. Its installation holds the CMake
+  toolchain file, so that both are built with the same settings.
+- `boost_include_dir` is the directory that holds `boost/asio.hpp`. Endpoint uses the
+  headers of Boost only. It can be set with the other toolchains too, and comes before a
+  Boost package.
+- The cffi extension needs Visual Studio, so `bindings.python` must be `false`.
+- C++ libraries built with Zig cannot be linked with those of Visual Studio or GCC.
+  Consumers of the C++ API must be built with Zig too.
 
 ### `build.shared`
 

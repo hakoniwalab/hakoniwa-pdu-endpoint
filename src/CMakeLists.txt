@@ -111,8 +111,11 @@ endif()
 
 # Boost is used header-only. CMake 4 removed FindBoost, and some toolchains
 # provide only include paths without a BoostConfig package, so fall back to a
-# plain header search when no package target is available.
-find_package(Boost 1.70 CONFIG QUIET)
+# plain header search when no package target is available. A given
+# HAKO_BOOST_INCLUDE_DIR comes first.
+if(NOT HAKO_BOOST_INCLUDE_DIR)
+  find_package(Boost 1.70 CONFIG QUIET)
+endif()
 if(TARGET Boost::headers)
   set(HAKO_PDU_ENDPOINT_BOOST_TARGET Boost::headers)
 elseif(TARGET Boost::boost)
@@ -142,9 +145,11 @@ else()
     message(FATAL_ERROR
       "Boost headers were not found. Install Boost or set CMAKE_PREFIX_PATH/Boost_DIR so boost/asio.hpp is available. Checked hints: ${HAKO_BOOST_INCLUDE_CANDIDATES}")
   endif()
-  add_library(hako_pdu_endpoint_boost_headers INTERFACE)
-  target_include_directories(hako_pdu_endpoint_boost_headers INTERFACE "${HAKO_BOOST_INCLUDE_DIR}")
-  add_library(Boost::headers ALIAS hako_pdu_endpoint_boost_headers)
+  # Imported, like the target of a BoostConfig package: install(EXPORT) then
+  # refers to Boost::headers by name, and the installed package finds Boost again.
+  add_library(Boost::headers INTERFACE IMPORTED GLOBAL)
+  set_target_properties(Boost::headers PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "${HAKO_BOOST_INCLUDE_DIR}")
   set(HAKO_PDU_ENDPOINT_BOOST_TARGET Boost::headers)
 endif()
 

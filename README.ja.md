@@ -213,6 +213,7 @@ consumerが `assets` / `shakoc` / `hako` を直接 `find_library()` したり、
 - `bindings.python: true` の場合はPython 3 + `cffi` / `setuptools`
 
 WindowsではBoost.Asio / Boost.Beastをvcpkgで用意する構成を推奨します。
+Visual Studioとvcpkgを使わず、Zigでbuildすることもできます（[`build.toolchain`](docs/build-architecture.md#buildtoolchain)）。
 
 ## 手動CMakeビルド
 
