@@ -7,6 +7,11 @@ build:
   dir: build
   shared: auto
   parallel: 0
+  # auto: the host's compiler (Visual Studio on Windows).
+  # zig: Windows with Zig and Ninja, without Visual Studio and vcpkg. It needs
+  # features.hakoniwa_core with a Core built with Zig, bindings.python: false,
+  # and paths.boost_include_dir.
+  toolchain: auto
 
 # Python/cffi is a language binding, independent from transport selection.
 bindings:
@@ -39,3 +44,5 @@ validation:
 paths:
   hakoniwa_core_root: ""
   vcpkg_root: ""
+  # A directory that holds boost/asio.hpp, for Boost without a CMake package.
+  boost_include_dir: ""

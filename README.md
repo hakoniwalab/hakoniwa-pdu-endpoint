@@ -224,6 +224,8 @@ The `core-variants` workflow validates this installed-package contract with a se
 - Python 3 + `cffi` / `setuptools` when `bindings.python: true`
 
 On Windows, Boost.Asio / Boost.Beast through vcpkg is the recommended setup.
+Endpoint also builds with Zig, without Visual Studio and vcpkg; see
+[`build.toolchain`](docs/build-architecture.md#buildtoolchain).
 
 On every platform, `tools/hako.py doctor` checks the required `boost/asio.hpp`
 and `boost/beast.hpp` contract with the same CMake and C++20 compile probe before
