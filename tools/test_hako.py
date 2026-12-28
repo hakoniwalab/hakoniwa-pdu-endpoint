@@ -1,4 +1,5 @@
 import importlib.util
+import shutil
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,16 @@ assert spec and spec.loader
 hako = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = hako
 spec.loader.exec_module(hako)
+
+
+def symlink_or_skip(test: unittest.TestCase, link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError as error:
+        # Windows without the privilege to create symbolic links.
+        if getattr(error, "winerror", None) != 1314:
+            raise
+        test.skipTest("this user may not create symbolic links")
 
 
 class ConfigTests(unittest.TestCase):
@@ -263,7 +274,7 @@ class StateDirTests(unittest.TestCase):
             linked_state = root / "linked-state"
             repo_root.mkdir()
             real_state.mkdir()
-            linked_state.symlink_to(real_state, target_is_directory=True)
+            symlink_or_skip(self, linked_state, real_state)
 
             ctx = hako.create_context(
                 self.make_manifest(repo_root), repo_root, linked_state
@@ -369,7 +380,7 @@ class PrepareTests(unittest.TestCase):
             root.mkdir()
             repo.mkdir()
             real_work.mkdir()
-            linked_work.symlink_to(real_work, target_is_directory=True)
+            symlink_or_skip(self, linked_work, real_work)
             self.write_pyproject(repo)
             venv, interpreter, env = self.workspace(
                 root, work_dir=linked_work
@@ -573,6 +584,29 @@ class DoctorTests(unittest.TestCase):
 
         self.assertFalse(result.available)
         self.assertIn("did not compile with C++20", result.detail)
+
+    @unittest.skipUnless(
+        shutil.which("cmake") and shutil.which("c++"), "needs CMake and a C++ compiler"
+    )
+    def test_probe_compiles_the_headers_of_the_given_directory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            boost = Path(temp_dir) / "include" / "boost"
+            boost.mkdir(parents=True)
+            # Real Boost elsewhere on this computer does not define BOOST_GIVEN.
+            (boost / "asio.hpp").write_text("#define BOOST_GIVEN\n", encoding="utf-8")
+            beast = boost / "beast.hpp"
+            beast.write_text("#ifndef BOOST_GIVEN\n#error other Boost\n#endif\n", encoding="utf-8")
+            ctx = self.make_context(zenoh=False, child_env=dict(hako.os.environ))
+            ctx.cfg["paths"] = {"boost_include_dir": str(boost.parent)}
+            probe = (ctx, shutil.which("cmake"), shutil.which("c++"))
+
+            result = hako._cmake_boost_headers_probe(*probe)
+            self.assertTrue(result.available, result.detail)
+
+            beast.write_text("#error broken Beast\n", encoding="utf-8")
+            result = hako._cmake_boost_headers_probe(*probe)
+            self.assertFalse(result.available)
+            self.assertIn("broken Beast", result.detail)
 
     def test_windows_uses_the_common_cmake_probe_without_vcpkg(self):
         ctx = self.make_context(zenoh=False, platform_name="windows")

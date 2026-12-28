@@ -514,6 +514,17 @@ class BoostProbeResult:
     detail: str
 
 
+def _first_compiler_error(build_dir: Path) -> str:
+    """The first error that the checks of a CMake configure met, or ""."""
+    for name in ("CMakeConfigureLog.yaml", "CMakeError.log"):
+        log = build_dir / "CMakeFiles" / name
+        if log.is_file():
+            for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+                if "error:" in line or "error C" in line:
+                    return line.strip()
+    return ""
+
+
 def _cmake_boost_headers_probe(
     ctx: BuildContext,
     cmake: str,
@@ -544,7 +555,7 @@ def _cmake_boost_headers_probe(
                     "  if(NOT HAKO_BOOST_INCLUDE_DIR)",
                     '    message(FATAL_ERROR "HAKO_BOOST_HEADERS_NOT_FOUND")',
                     "  endif()",
-                    "  add_library(hako_boost_headers INTERFACE)",
+                    "  add_library(hako_boost_headers INTERFACE IMPORTED)",
                     "  target_include_directories(hako_boost_headers INTERFACE ${HAKO_BOOST_INCLUDE_DIR})",
                     "  set(HAKO_BOOST_TARGET hako_boost_headers)",
                     "endif()",
@@ -577,6 +588,9 @@ def _cmake_boost_headers_probe(
             detail = "Boost headers were not discovered by CMake"
         elif "HAKO_BOOST_HEADERS_COMPILE_FAILED" in output:
             detail = "Boost headers were discovered but did not compile with C++20"
+            error = _first_compiler_error(build_dir)
+            if error:
+                detail += f": {error}"
         else:
             detail = "the CMake Boost probe could not configure or compile"
         return BoostProbeResult(False, detail)
